@@ -1,0 +1,28 @@
+import bcrypt from 'bcryptjs';
+import User from '../models/User.js';
+import Settings from '../models/Settings.js';
+
+export async function seedDefaults() {
+  // 1. Ensure default Settings document exists
+  const existingSettings = await Settings.findOne({ key: 'company_settings' });
+  if (!existingSettings) {
+    await Settings.create({ key: 'company_settings' });
+    console.log('Seeded default Suzen Chemicals & Surfocants settings');
+  }
+
+  // 2. Ensure at least one Admin user exists
+  const userCount = await User.countDocuments();
+  if (userCount === 0 && process.env.ADMIN_EMAIL && process.env.ADMIN_PASSWORD) {
+    const email = process.env.ADMIN_EMAIL.toLowerCase().trim();
+    const password = process.env.ADMIN_PASSWORD;
+    const passwordHash = await bcrypt.hash(password, 12);
+
+    await User.create({
+      name: 'Suzen Admin',
+      email,
+      passwordHash,
+      role: 'admin',
+    });
+    console.log(`Seeded default admin user: ${email}`);
+  }
+}
