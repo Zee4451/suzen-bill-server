@@ -12,10 +12,20 @@ import dashboardRoutes from './routes/dashboardRoutes.js';
 import supplierRoutes from './routes/supplierRoutes.js';
 import accountsRoutes from './routes/accountsRoutes.js';
 import backupRoutes from './routes/backupRoutes.js';
+import receivablePayableRoutes from './routes/receivablePayableRoutes.js';
+import { getJwtSecret } from './middleware/auth.js';
+import { startScheduledBackups } from './services/scheduledBackup.js';
 
 const app = express();
 const PORT = process.env.PORT || 5000;
 app.disable('x-powered-by');
+if (
+  process.env.TRUST_PROXY === '1' ||
+  process.env.NODE_ENV === 'production' ||
+  Boolean(process.env.RENDER)
+) {
+  app.set('trust proxy', 1);
+}
 
 function stripUnsafeMongoKeys(val) {
   if (Array.isArray(val)) return val.map(stripUnsafeMongoKeys);
@@ -58,6 +68,7 @@ app.use((req, res, next) => {
   res.setHeader('Content-Security-Policy', "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'");
   next();
 });
+app.use('/api/backup/restore', express.json({ limit: '25mb' }));
 app.use(express.json({ limit: '5mb' }));
 app.use((req, res, next) => {
   if (req.body) req.body = stripUnsafeMongoKeys(req.body);
@@ -83,19 +94,32 @@ app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/suppliers', supplierRoutes);
 app.use('/api/accounts', accountsRoutes);
 app.use('/api/backup', backupRoutes);
+app.use('/api/receivables-payables', receivablePayableRoutes);
 
 app.use((req, res) => {
   res.status(404).json({ message: `Route not found: ${req.method} ${req.originalUrl}` });
 });
 
 app.use((err, req, res, next) => {
+  if (err?.type === 'entity.parse.failed' || (err instanceof SyntaxError && err.status === 400)) {
+    return res.status(400).json({ message: 'Invalid JSON request body' });
+  }
+  if (err?.type === 'entity.too.large' || err?.status === 413) {
+    return res.status(413).json({ message: 'Request payload is too large' });
+  }
+  if (err?.message === 'Not allowed by CORS') {
+    return res.status(403).json({ message: 'Origin not allowed by CORS' });
+  }
   console.error(err);
-  res.status(500).json({ message: 'Internal server error' });
+  return res.status(500).json({ message: 'Internal server error' });
 });
 
 async function startServer() {
+  // Validate JWT secret upfront (fails fast in production if missing)
+  getJwtSecret();
   await connectDB();
   await seedDefaults();
+  startScheduledBackups();
 
   // Bind strictly to 127.0.0.1 so the API & database are never exposed to the internet
   const HOST = process.env.HOST || '127.0.0.1';

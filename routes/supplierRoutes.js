@@ -1,9 +1,17 @@
 import express from 'express';
+import mongoose from 'mongoose';
 import Supplier from '../models/Supplier.js';
 import { protect } from '../middleware/auth.js';
 import { logAudit } from '../utils/auditLogger.js';
 
 const router = express.Router();
+
+router.param('id', (req, res, next, id) => {
+  if (!mongoose.isValidObjectId(id)) {
+    return res.status(400).json({ message: 'Invalid supplier ID' });
+  }
+  return next();
+});
 
 // GET /api/suppliers?q=
 router.get('/', protect, async (req, res) => {
